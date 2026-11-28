@@ -35,6 +35,13 @@ Put lattice on the login screen (with the bar):
 sudo install -m 644 ~/.local/share/lattice-extensions/lattice.desktop /usr/share/wayland-sessions/lattice.desktop
 ```
 
+## KWallet
+
+`lattice-session` unlocks KWallet at login the way Plasma does (`pam_kwallet_init`),
+and `make install` adds `~/.local/share/dbus-1/services/org.freedesktop.secrets.service`
+so apps asking for the Secret Service get KWallet, not gnome-keyring. Saved logins
+(e.g. `gh`, browsers using libsecret) then work the same in lattice and Plasma.
+
 ## Lattice Settings
 
 Press **Super+I** in lattice, or run `lattice-settings`.

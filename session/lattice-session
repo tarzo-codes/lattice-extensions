@@ -7,7 +7,17 @@ export XDG_SESSION_TYPE=wayland
 PATH="$HOME/.local/bin:$PATH"
 export PATH
 
-if command -v dwlb >/dev/null 2>&1; then
-	exec lattice -s 'lattice-status & exec dwlb -font "JetBrainsMono Nerd Font:size=11"'
+# KWallet: Plasma hands the login password to ksecretd at startup; do the
+# same so the wallet (and apps' saved secrets, e.g. gh) is unlocked.
+if [ -x /usr/libexec/pam_kwallet_init ]; then
+	/usr/libexec/pam_kwallet_init >/dev/null 2>&1
 fi
-exec lattice
+
+# Runs inside lattice once WAYLAND_DISPLAY is set: let D-Bus- and
+# systemd-started apps (portals, KWallet prompts) find the session.
+env_cmd='dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE >/dev/null 2>&1'
+
+if command -v dwlb >/dev/null 2>&1; then
+	exec lattice -s "$env_cmd; lattice-status & exec dwlb -font \"JetBrainsMono Nerd Font:size=11\""
+fi
+exec lattice -s "$env_cmd"
