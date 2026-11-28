@@ -36,8 +36,8 @@ ls_c_escape(const char *s)
 }
 
 /* C identifier suffix for an app name: uppercase, non-alnum → '_' */
-static char *
-app_macro(const char *name)
+char *
+ls_app_macro(const char *name)
 {
 	char *m = g_ascii_strup(name, -1);
 	for (char *p = m; *p; p++)
@@ -131,11 +131,13 @@ bind_line(const LsBind *b)
 
 	if (!ls_combo_split(b->combo, &mods, &key, NULL) || !ls_action_parse(b->action, &f, &a, NULL))
 		return NULL;
-	sym = ls_keysym_for(mods, key);
+	/* lattice checks the unshifted and the shifted keysym, so the key is
+	 * emitted as written whatever the layout */
+	sym = g_strdup(key);
 	mc = ls_mods_c(mods);
 	cfunc = f;
 	if (!strcmp(f, "spawn")) {
-		g_autofree char *m = app_macro(a);
+		g_autofree char *m = ls_app_macro(a);
 		argc = g_strdup_printf("SHCMD(APP_%s)", m);
 	} else if (!strcmp(f, "exec")) {
 		g_autofree char *e = ls_c_escape(a);
@@ -192,7 +194,7 @@ ls_generate_region(const LsSettings *s, const char *name)
 	} else if (!strcmp(name, "apps")) {
 		for (guint i = 0; i < s->apps->len; i++) {
 			LsApp *a = g_ptr_array_index(s->apps, i);
-			g_autofree char *m = app_macro(a->name);
+			g_autofree char *m = ls_app_macro(a->name);
 			g_autofree char *e = ls_c_escape(a->command);
 			g_string_append_printf(o, "#define APP_%s \"%s\"\n", m, e);
 		}

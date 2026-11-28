@@ -11,7 +11,9 @@ char *ls_combo_normalize(const char *combo, GError **err);
 gboolean ls_combo_split(const char *combo, guint *mods, char **keyname, GError **err);
 /* C expression for the modifiers, e.g. "MODKEY|WLR_MODIFIER_SHIFT" or "0" */
 char *ls_mods_c(guint mods);
-/* keysym name dwl sees for this key with these modifiers ("n"+Shift → "N") */
-char *ls_keysym_for(guint mods, const char *keyname);
+/* TRUE if xkbcommon can build a keymap for this layout and options */
+gboolean ls_layout_valid(const char *layout, const char *options);
+/* "mods:key<keycode>" — equal for combos lattice treats as the same key */
+char *ls_key_identity(guint mods, const char *keyname, const char *layout, const char *options);
 
 #endif

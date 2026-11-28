@@ -78,9 +78,11 @@ test_shift_keysym(void)
 	g_autofree char *l1 = find_line(keys, "zoom");
 	g_autofree char *l2 = find_line(keys, "killclient");
 	g_autofree char *l3 = find_line(keys, "toggletag");
-	g_assert_nonnull(strstr(l1, "XKB_KEY_N,"));
-	g_assert_nonnull(strstr(l2, "XKB_KEY_less,"));
-	g_assert_nonnull(strstr(l3, "XKB_KEY_exclam,"));
+	/* lattice matches a key's unshifted and shifted keysym, so the key is
+	 * emitted as written: layout independent */
+	g_assert_nonnull(strstr(l1, "MODKEY|WLR_MODIFIER_SHIFT, XKB_KEY_n,"));
+	g_assert_nonnull(strstr(l2, "XKB_KEY_comma,"));
+	g_assert_nonnull(strstr(l3, "XKB_KEY_1,"));
 	ls_settings_free(s);
 }
 
@@ -181,6 +183,79 @@ test_defaults_match_lattice(void)
 	ls_settings_free(d);
 }
 
+static void
+test_validate_bad_layout(void)
+{
+	LsSettings *s = ls_settings_new();
+	g_free(s->xkb_layout);
+	s->xkb_layout = g_strdup("uss");
+	g_autoptr(GPtrArray) msgs = ls_settings_validate(s);
+	g_assert_cmpuint(msgs->len, ==, 1);
+	g_assert_nonnull(strstr(g_ptr_array_index(msgs, 0), "uss"));
+	ls_settings_free(s);
+}
+
+static void
+test_shift_keysym_layout_aware(void)
+{
+	LsSettings *s = ls_settings_new();
+	ls_settings_add_bind(s, "Super+Shift+Tab", "zoom");
+	ls_settings_add_bind(s, "Super+Shift+KP_1", "killclient");
+	g_autofree char *keys = ls_generate_region(s, "keys");
+	g_autofree char *l1 = find_line(keys, "zoom");
+	g_autofree char *l2 = find_line(keys, "killclient");
+	g_assert_nonnull(strstr(l1, "XKB_KEY_Tab,"));
+	g_assert_nonnull(strstr(l2, "XKB_KEY_KP_1,"));
+
+	/* German layout: keys stay as written, no US shift table */
+	LsSettings *de = ls_settings_new();
+	g_free(de->xkb_layout);
+	de->xkb_layout = g_strdup("de");
+	ls_settings_add_bind(de, "Super+Shift+comma", "zoom");
+	ls_settings_add_bind(de, "Super+Shift+udiaeresis", "killclient");
+	g_autofree char *dk = ls_generate_region(de, "keys");
+	g_autofree char *d1 = find_line(dk, "zoom");
+	g_autofree char *d2 = find_line(dk, "killclient");
+	g_assert_nonnull(strstr(d1, "XKB_KEY_comma,"));
+	g_assert_nonnull(strstr(d2, "XKB_KEY_udiaeresis,"));
+	ls_settings_free(s);
+	ls_settings_free(de);
+}
+
+static void
+test_duplicate_same_keysym(void)
+{
+	LsSettings *s = ls_settings_new();
+	ls_settings_add_bind(s, "Super+Shift+1", "view:1");
+	ls_settings_add_bind(s, "Super+Shift+exclam", "tag:1");     /* same physical key */
+	ls_settings_add_bind(s, "Super+Shift+KP_1", "toggleview:1"); /* keypad: different key */
+	g_autoptr(GPtrArray) msgs = ls_settings_validate(s);
+	g_assert_cmpuint(msgs->len, ==, 1);
+	ls_settings_free(s);
+}
+
+static void
+test_validate_app_macro_collision(void)
+{
+	LsSettings *s = ls_settings_new();
+	ls_settings_add_app(s, "my-app", "foot");
+	ls_settings_add_app(s, "my_app", "kitty");
+	g_autoptr(GPtrArray) msgs = ls_settings_validate(s);
+	g_assert_cmpuint(msgs->len, ==, 1);
+	ls_settings_free(s);
+}
+
+static void
+test_combo_rejects_unnamed_keysyms(void)
+{
+	g_autoptr(GError) err = NULL;
+	g_autofree char *a = ls_combo_normalize("Super+U1F600", &err);
+	g_assert_null(a);
+	g_clear_error(&err);
+	g_autofree char *b = ls_combo_normalize("Super+0x12345", &err);
+	g_assert_null(b);
+}
+
 void register_apply_tests(void);
 
 int
@@ -198,6 +273,11 @@ main(int argc, char **argv)
 	g_test_add_func("/core/defaults_valid", test_defaults_valid);
 	g_test_add_func("/core/describe", test_describe);
 	g_test_add_func("/core/defaults_match_lattice", test_defaults_match_lattice);
+	g_test_add_func("/core/validate_bad_layout", test_validate_bad_layout);
+	g_test_add_func("/core/shift_keysym_layout_aware", test_shift_keysym_layout_aware);
+	g_test_add_func("/core/duplicate_same_keysym", test_duplicate_same_keysym);
+	g_test_add_func("/core/validate_app_macro_collision", test_validate_app_macro_collision);
+	g_test_add_func("/core/combo_rejects_unnamed_keysyms", test_combo_rejects_unnamed_keysyms);
 	register_apply_tests();
 	return g_test_run();
 }

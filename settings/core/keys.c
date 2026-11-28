@@ -10,16 +10,6 @@ static const struct { const char *name; guint bit; } mod_names[] = {
 	{ "shift", LS_MOD_SHIFT },
 };
 
-/* US layout: unshifted char → keysym name of the shifted char */
-static const struct { char base; const char *shifted; } shift_table[] = {
-	{ '1', "exclam" }, { '2', "at" }, { '3', "numbersign" }, { '4', "dollar" },
-	{ '5', "percent" }, { '6', "asciicircum" }, { '7', "ampersand" },
-	{ '8', "asterisk" }, { '9', "parenleft" }, { '0', "parenright" },
-	{ '-', "underscore" }, { '=', "plus" }, { '[', "braceleft" },
-	{ ']', "braceright" }, { '\\', "bar" }, { ';', "colon" }, { '\'', "quotedbl" },
-	{ ',', "less" }, { '.', "greater" }, { '/', "question" }, { '`', "asciitilde" },
-};
-
 static GQuark
 ls_keys_error_quark(void)
 {
@@ -40,6 +30,16 @@ canonical_key(const char *key)
 	sym = xkb_keysym_to_lower(sym);
 	if (xkb_keysym_get_name(sym, buf, sizeof buf) <= 0)
 		return NULL;
+	/* keysyms without a name ("0x12345", "U1F600") have no XKB_KEY_ macro */
+	if (g_str_has_prefix(buf, "0x"))
+		return NULL;
+	if (buf[0] == 'U' && strlen(buf) >= 5) {
+		gboolean hex = TRUE;
+		for (const char *p = buf + 1; *p; p++)
+			hex = hex && g_ascii_isxdigit(*p);
+		if (hex)
+			return NULL;
+	}
 	return g_strdup(buf);
 }
 
@@ -122,25 +122,64 @@ ls_mods_c(guint mods)
 	return g_string_free(s, FALSE);
 }
 
-char *
-ls_keysym_for(guint mods, const char *keyname)
-{
-	xkb_keysym_t sym;
-	guint32 ch;
+/* keymaps for "layout|options", built once (the apply thread uses them too) */
+static GMutex keymap_lock;
+static GHashTable *keymaps;   /* char* → struct xkb_keymap* (NULL = invalid) */
 
-	if (!(mods & LS_MOD_SHIFT))
-		return g_strdup(keyname);
-	sym = xkb_keysym_from_name(keyname, XKB_KEYSYM_NO_FLAGS);
-	ch = xkb_keysym_to_utf32(sym);
-	if (ch && ch < 128) {
-		if (g_ascii_isalpha(ch)) {
-			char buf[64];
-			xkb_keysym_get_name(xkb_keysym_to_upper(sym), buf, sizeof buf);
-			return g_strdup(buf);
-		}
-		for (gsize i = 0; i < G_N_ELEMENTS(shift_table); i++)
-			if (shift_table[i].base == (char)ch)
-				return g_strdup(shift_table[i].shifted);
+static struct xkb_keymap *
+keymap_for(const char *layout, const char *options)
+{
+	g_autofree char *id = g_strdup_printf("%s|%s", layout ? layout : "", options ? options : "");
+	struct xkb_keymap *km;
+	gpointer found;
+
+	g_mutex_lock(&keymap_lock);
+	if (!keymaps)
+		keymaps = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+			(GDestroyNotify)xkb_keymap_unref);
+	if (g_hash_table_lookup_extended(keymaps, id, NULL, &found)) {
+		g_mutex_unlock(&keymap_lock);
+		return found;
 	}
-	return g_strdup(keyname);
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_rule_names names = {
+		.layout = layout && *layout ? layout : NULL,
+		.options = options && *options ? options : NULL,
+	};
+	km = ctx ? xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+	if (ctx)
+		xkb_context_unref(ctx);
+	g_hash_table_insert(keymaps, g_steal_pointer(&id), km);
+	g_mutex_unlock(&keymap_lock);
+	return km;
+}
+
+gboolean
+ls_layout_valid(const char *layout, const char *options)
+{
+	return keymap_for(layout, options) != NULL;
+}
+
+/* lattice fires a bind when either the unshifted or the shifted keysym of the
+ * pressed key matches, so two binds clash when they name the same physical key
+ * with the same modifiers. Identify the key by keycode where the layout has it. */
+char *
+ls_key_identity(guint mods, const char *keyname, const char *layout, const char *options)
+{
+	struct xkb_keymap *km = keymap_for(layout, options);
+	xkb_keysym_t sym = xkb_keysym_from_name(keyname, XKB_KEYSYM_NO_FLAGS);
+
+	if (km && sym != XKB_KEY_NoSymbol) {
+		/* a key that has the symbol unshifted wins over one that has it shifted
+		 * (XF86AudioPause is its own key, and also Shift+XF86AudioPlay) */
+		for (xkb_level_index_t lv = 0; lv < 2; lv++) {
+			for (xkb_keycode_t kc = xkb_keymap_min_keycode(km); kc <= xkb_keymap_max_keycode(km); kc++) {
+				const xkb_keysym_t *syms;
+				int n = xkb_keymap_key_get_syms_by_level(km, kc, 0, lv, &syms);
+				if (n == 1 && syms[0] == sym)
+					return g_strdup_printf("%u:key%u", mods, kc);
+			}
+		}
+	}
+	return g_strdup_printf("%u:%s", mods, keyname);
 }

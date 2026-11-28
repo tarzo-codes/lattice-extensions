@@ -261,30 +261,52 @@ GPtrArray *
 ls_settings_validate(const LsSettings *s)
 {
 	GPtrArray *msgs = g_ptr_array_new_with_free_func(g_free);
-	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
 	const char *colors[] = { s->rootcolor, s->bordercolor, s->focuscolor, s->urgentcolor };
 	const char *cnames[] = { "Background", "Border", "Focused border", "Urgent border" };
 
+	g_autoptr(GHashTable) macros = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+
+	if (!ls_layout_valid(s->xkb_layout, s->xkb_options))
+		g_ptr_array_add(msgs, g_strdup_printf(
+			"Keyboard layout \"%s\" with options \"%s\" is not valid — lattice would not start",
+			s->xkb_layout ? s->xkb_layout : "", s->xkb_options ? s->xkb_options : ""));
 	for (guint i = 0; i < s->apps->len; i++) {
 		LsApp *a = g_ptr_array_index(s->apps, i);
+		char *m = ls_app_macro(a->name);
+		const char *other = g_hash_table_lookup(macros, m);
 		if (!a->command || !*g_strstrip(a->command))
 			g_ptr_array_add(msgs, g_strdup_printf("App \"%s\" has no command", a->name));
+		if (other) {
+			g_ptr_array_add(msgs, g_strdup_printf(
+				"Apps \"%s\" and \"%s\" are too similar — rename one", other, a->name));
+			g_free(m);
+		} else {
+			g_hash_table_insert(macros, m, g_strdup(a->name));
+		}
 	}
 	for (guint i = 0; i < s->binds->len; i++) {
 		LsBind *b = g_ptr_array_index(s->binds, i);
 		g_autoptr(GError) e = NULL;
 		g_autofree char *norm = ls_combo_normalize(b->combo, &e);
-		g_autofree char *func = NULL, *arg = NULL;
+		g_autofree char *func = NULL, *arg = NULL, *key = NULL, *id = NULL;
+		guint mods;
+		const char *first;
 
 		if (!norm) {
 			g_ptr_array_add(msgs, g_strdup(e->message));
 			continue;
 		}
-		if (g_hash_table_contains(seen, norm)) {
-			g_ptr_array_add(msgs, g_strdup_printf("%s is bound more than once", norm));
+		ls_combo_split(norm, &mods, &key, NULL);
+		id = ls_key_identity(mods, key, s->xkb_layout, s->xkb_options);
+		first = g_hash_table_lookup(seen, id);
+		if (first) {
+			g_ptr_array_add(msgs, !strcmp(first, norm)
+				? g_strdup_printf("%s is bound more than once", norm)
+				: g_strdup_printf("%s and %s are the same key — only one can be bound", first, norm));
 			continue;
 		}
-		g_hash_table_add(seen, g_strdup(norm));
+		g_hash_table_insert(seen, g_steal_pointer(&id), g_strdup(norm));
 		if (!ls_action_parse(b->action, &func, &arg, &e)) {
 			g_ptr_array_add(msgs, g_strdup_printf("%s: %s", norm, e->message));
 			continue;

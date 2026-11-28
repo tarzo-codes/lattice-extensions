@@ -209,17 +209,34 @@ on_apply(GtkButton *btn, LsUi *ui)
 static void
 activate(GtkApplication *app, gpointer data)
 {
-	LsUi *ui = g_new0(LsUi, 1);
+	LsUi *ui;
 	g_autoptr(GError) err = NULL;
+	g_autofree char *load_error = NULL;
 	GtkCssProvider *css = gtk_css_provider_new();
 	GtkWidget *header = gtk_header_bar_new();
 	GtkWidget *stack = gtk_stack_new(), *side = gtk_stack_sidebar_new();
-	GtkWidget *paned = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+	GtkWidget *paned;
+	GtkWindow *open = gtk_application_get_active_window(app);
 
+	/* Super+I again just raises the panel: one window, one copy of the settings */
+	if (open) {
+		gtk_window_present(open);
+		return;
+	}
+	ui = g_new0(LsUi, 1);
+	paned = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 	ui->conf_path = g_build_filename(g_get_user_config_dir(), "lattice", "lattice.conf", NULL);
 	ui->s = ls_settings_load(ui->conf_path, &err);
 	if (!ui->s) {
-		g_warning("%s: %s — using defaults", ui->conf_path, err->message);
+		/* keep the user's file: copy it aside before anything can overwrite it */
+		g_autofree char *broken = g_strconcat(ui->conf_path, ".broken", NULL);
+		g_autofree char *text = NULL;
+		gsize len;
+		if (g_file_get_contents(ui->conf_path, &text, &len, NULL))
+			g_file_set_contents(broken, text, len, NULL);
+		load_error = g_strdup_printf("%s could not be read:\n%s\n\nA copy was saved as %s. "
+			"Showing the default settings; Apply would replace your file with them.",
+			ui->conf_path, err->message, broken);
 		ui->s = ls_settings_defaults();
 	}
 	gtk_css_provider_load_from_string(css, ls_style_css);
@@ -250,6 +267,8 @@ activate(GtkApplication *app, gpointer data)
 	gtk_window_set_child(GTK_WINDOW(ui->win), paned);
 	ui_refresh_all(ui);
 	gtk_window_present(GTK_WINDOW(ui->win));
+	if (load_error)
+		ui_message(ui, "Your lattice.conf has an error", load_error);
 }
 
 int

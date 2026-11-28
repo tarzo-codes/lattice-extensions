@@ -203,11 +203,21 @@ update_state(BindDlg *d)
 
 	gtk_label_set_text(GTK_LABEL(d->conflict), "");
 	if (d->combo) {
-		for (guint i = 0; i < d->ui->s->binds->len; i++) {
-			LsBind *b = g_ptr_array_index(d->ui->s->binds, i);
-			if ((int)i != d->index && !g_strcmp0(b->combo, d->combo)) {
+		LsSettings *st = d->ui->s;
+		guint mods;
+		g_autofree char *key = NULL, *mine = NULL;
+		ls_combo_split(d->combo, &mods, &key, NULL);
+		mine = ls_key_identity(mods, key, st->xkb_layout, st->xkb_options);
+		for (guint i = 0; i < st->binds->len; i++) {
+			LsBind *b = g_ptr_array_index(st->binds, i);
+			guint bm;
+			g_autofree char *bk = NULL, *theirs = NULL;
+			if ((int)i == d->index || !ls_combo_split(b->combo, &bm, &bk, NULL))
+				continue;
+			theirs = ls_key_identity(bm, bk, st->xkb_layout, st->xkb_options);
+			if (!strcmp(mine, theirs)) {
 				g_autofree char *desc = ls_action_describe(b->action);
-				g_autofree char *m = g_strdup_printf("%s is already used for “%s”", d->combo, desc);
+				g_autofree char *m = g_strdup_printf("%s is already used for “%s” (%s)", d->combo, desc, b->combo);
 				gtk_label_set_text(GTK_LABEL(d->conflict), m);
 				ok = FALSE;
 			}
