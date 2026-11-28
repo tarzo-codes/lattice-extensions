@@ -92,6 +92,7 @@ ls_import_diff(const LsSettings *current, GKeyFile *incoming)
 
 	diff_section(out, "apps", cur, incoming, FALSE);
 	diff_section(out, "keybinds", cur, incoming, TRUE);
+	diff_section(out, "gestures", cur, incoming, FALSE);
 	diff_values(out, "appearance", cur, incoming);
 	diff_values(out, "input", cur, incoming);
 	return out;

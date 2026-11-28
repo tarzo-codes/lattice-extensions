@@ -27,6 +27,8 @@ void       page_apps_refresh(LsUi *ui);
 GtkWidget *page_appearance_new(LsUi *ui);
 void       page_appearance_refresh(LsUi *ui);
 GtkWidget *page_porting_new(LsUi *ui);
+GtkWidget *page_gestures_new(LsUi *ui);
+void       page_gestures_refresh(LsUi *ui);
 
 /* edit bind at index, or add a new one when index < 0 */
 void bind_dialog_open(LsUi *ui, int index);

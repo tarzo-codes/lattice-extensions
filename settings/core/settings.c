@@ -40,6 +40,7 @@ ls_settings_new(void)
 	s->source = g_strdup("~/lattice");
 	s->apps = g_ptr_array_new_with_free_func(app_free);
 	s->binds = g_ptr_array_new_with_free_func(bind_free);
+	s->gestures = g_ptr_array_new_with_free_func(bind_free);
 	s->borderpx = 2;
 	s->sloppyfocus = 1;
 	s->rootcolor = g_strdup("#090c13");
@@ -52,6 +53,10 @@ ls_settings_new(void)
 	s->repeat_delay = 600;
 	s->tap_to_click = 1;
 	s->natural_scrolling = 0;
+	s->tap_and_drag = 1;
+	s->disable_while_typing = 1;
+	s->clickfinger = 0;
+	s->accel_speed = 0.0;
 	return s;
 }
 
@@ -63,6 +68,7 @@ ls_settings_free(LsSettings *s)
 	g_free(s->source);
 	g_ptr_array_unref(s->apps);
 	g_ptr_array_unref(s->binds);
+	g_ptr_array_unref(s->gestures);
 	g_free(s->rootcolor);
 	g_free(s->bordercolor);
 	g_free(s->focuscolor);
@@ -99,6 +105,45 @@ ls_settings_add_bind(LsSettings *s, const char *combo, const char *action)
 	b->combo = norm ? norm : g_strdup(combo);
 	b->action = g_strdup(action);
 	g_ptr_array_add(s->binds, b);
+}
+
+void
+ls_settings_add_gesture(LsSettings *s, const char *gesture, const char *action)
+{
+	LsBind *b = g_new0(LsBind, 1);
+	b->combo = g_ascii_strdown(gesture, -1);
+	b->action = g_strdup(action);
+	g_ptr_array_add(s->gestures, b);
+}
+
+gboolean
+ls_gesture_parse(const char *gesture, guint *fingers, const char **ctype)
+{
+	static const struct { const char *suffix, *ctype; gboolean pinch; } dirs[] = {
+		{ "left", "GestSwipeLeft", FALSE }, { "right", "GestSwipeRight", FALSE },
+		{ "up", "GestSwipeUp", FALSE }, { "down", "GestSwipeDown", FALSE },
+		{ "in", "GestPinchIn", TRUE }, { "out", "GestPinchOut", TRUE },
+	};
+	gboolean pinch;
+	const char *p;
+
+	if (!gesture)
+		return FALSE;
+	if (g_str_has_prefix(gesture, "swipe"))
+		pinch = FALSE, p = gesture + 5;
+	else if (g_str_has_prefix(gesture, "pinch"))
+		pinch = TRUE, p = gesture + 5;
+	else
+		return FALSE;
+	if ((p[0] != '3' && p[0] != '4') || p[1] != '-')
+		return FALSE;
+	for (gsize i = 0; i < G_N_ELEMENTS(dirs); i++)
+		if (dirs[i].pinch == pinch && !strcmp(p + 2, dirs[i].suffix)) {
+			if (fingers) *fingers = p[0] - '0';
+			if (ctype) *ctype = dirs[i].ctype;
+			return TRUE;
+		}
+	return FALSE;
 }
 
 const char *
@@ -149,6 +194,12 @@ ls_settings_from_keyfile(GKeyFile *kf, GError **err)
 		g_autofree char *v = g_key_file_get_string(kf, "keybinds", *k, NULL);
 		ls_settings_add_bind(s, *k, v ? g_strstrip(v) : "");
 	}
+	g_strfreev(keys);
+	keys = g_key_file_get_keys(kf, "gestures", NULL, NULL);
+	for (char **k = keys; k && *k; k++) {
+		g_autofree char *v = g_key_file_get_string(kf, "gestures", *k, NULL);
+		ls_settings_add_gesture(s, *k, v ? g_strstrip(v) : "");
+	}
 	set_int(&s->borderpx, kf, "appearance", "borderpx");
 	set_int(&s->sloppyfocus, kf, "appearance", "sloppyfocus");
 	set_str(&s->rootcolor, kf, "appearance", "rootcolor");
@@ -161,6 +212,15 @@ ls_settings_from_keyfile(GKeyFile *kf, GError **err)
 	set_int(&s->repeat_delay, kf, "input", "repeat_delay");
 	set_int(&s->tap_to_click, kf, "input", "tap_to_click");
 	set_int(&s->natural_scrolling, kf, "input", "natural_scrolling");
+	set_int(&s->tap_and_drag, kf, "input", "tap_and_drag");
+	set_int(&s->disable_while_typing, kf, "input", "disable_while_typing");
+	set_int(&s->clickfinger, kf, "input", "clickfinger");
+	{
+		g_autoptr(GError) e = NULL;
+		double v = g_key_file_get_double(kf, "input", "accel_speed", &e);
+		if (!e)
+			s->accel_speed = v;
+	}
 	return s;
 }
 
@@ -181,6 +241,10 @@ ls_settings_to_keyfile(const LsSettings *s, gboolean binds_and_apps_only)
 		LsBind *b = g_ptr_array_index(s->binds, i);
 		g_key_file_set_string(kf, "keybinds", b->combo, b->action);
 	}
+	for (guint i = 0; i < s->gestures->len; i++) {
+		LsBind *b = g_ptr_array_index(s->gestures, i);
+		g_key_file_set_string(kf, "gestures", b->combo, b->action);
+	}
 	if (binds_and_apps_only)
 		return kf;
 	g_key_file_set_integer(kf, "appearance", "borderpx", s->borderpx);
@@ -195,6 +259,13 @@ ls_settings_to_keyfile(const LsSettings *s, gboolean binds_and_apps_only)
 	g_key_file_set_integer(kf, "input", "repeat_delay", s->repeat_delay);
 	g_key_file_set_integer(kf, "input", "tap_to_click", s->tap_to_click);
 	g_key_file_set_integer(kf, "input", "natural_scrolling", s->natural_scrolling);
+	g_key_file_set_integer(kf, "input", "tap_and_drag", s->tap_and_drag);
+	g_key_file_set_integer(kf, "input", "disable_while_typing", s->disable_while_typing);
+	g_key_file_set_integer(kf, "input", "clickfinger", s->clickfinger);
+	{
+		char buf[G_ASCII_DTOSTR_BUF_SIZE];
+		g_key_file_set_value(kf, "input", "accel_speed", g_ascii_formatd(buf, sizeof buf, "%.2f", s->accel_speed));
+	}
 	return kf;
 }
 
@@ -321,6 +392,31 @@ ls_settings_validate(const LsSettings *s)
 				"%s colour \"%s\" is not #rrggbb", cnames[i], colors[i] ? colors[i] : ""));
 	if (s->borderpx < 0 || s->borderpx > 50)
 		g_ptr_array_add(msgs, g_strdup("Border width must be 0–50"));
+	{
+		g_autoptr(GHashTable) gseen = g_hash_table_new(g_str_hash, g_str_equal);
+		for (guint i = 0; i < s->gestures->len; i++) {
+			LsBind *b = g_ptr_array_index(s->gestures, i);
+			g_autoptr(GError) e = NULL;
+			g_autofree char *func = NULL, *arg = NULL;
+			if (!ls_gesture_parse(b->combo, NULL, NULL)) {
+				g_ptr_array_add(msgs, g_strdup_printf(
+					"\"%s\" is not a gesture (use swipe3-left … swipe4-down, pinch3-in … pinch4-out)", b->combo));
+				continue;
+			}
+			if (g_hash_table_contains(gseen, b->combo)) {
+				g_ptr_array_add(msgs, g_strdup_printf("Gesture %s is set more than once", b->combo));
+				continue;
+			}
+			g_hash_table_add(gseen, b->combo);
+			if (!ls_action_parse(b->action, &func, &arg, &e))
+				g_ptr_array_add(msgs, g_strdup_printf("Gesture %s: %s", b->combo, e->message));
+			else if (!strcmp(func, "spawn") && !ls_settings_app_command(s, arg))
+				g_ptr_array_add(msgs, g_strdup_printf(
+					"Gesture %s opens app \"%s\", which is not in the Apps list", b->combo, arg));
+		}
+	}
+	if (s->accel_speed < -1.0 || s->accel_speed > 1.0)
+		g_ptr_array_add(msgs, g_strdup("Pointer speed must be between -1 and 1"));
 	if (s->repeat_rate <= 0 || s->repeat_delay <= 0)
 		g_ptr_array_add(msgs, g_strdup("Key repeat rate and delay must be positive"));
 	return msgs;

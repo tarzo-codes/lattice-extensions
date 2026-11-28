@@ -39,6 +39,7 @@ ui_refresh_all(LsUi *ui)
 	page_keybinds_refresh(ui);
 	page_apps_refresh(ui);
 	page_appearance_refresh(ui);
+	page_gestures_refresh(ui);
 }
 
 void
@@ -256,6 +257,7 @@ activate(GtkApplication *app, gpointer data)
 
 	gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
 	gtk_stack_add_titled(GTK_STACK(stack), page_keybinds_new(ui), "keybinds", "Keybinds");
+	gtk_stack_add_titled(GTK_STACK(stack), page_gestures_new(ui), "gestures", "Gestures");
 	gtk_stack_add_titled(GTK_STACK(stack), page_apps_new(ui), "apps", "Apps");
 	gtk_stack_add_titled(GTK_STACK(stack), page_appearance_new(ui), "appearance", "Appearance & Input");
 	gtk_stack_add_titled(GTK_STACK(stack), page_porting_new(ui), "porting", "Import / Export");

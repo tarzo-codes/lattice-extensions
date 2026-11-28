@@ -264,7 +264,7 @@ test_import_partial_no_removals(void)
 		g_assert_cmpstr(c->section, ==, "keybinds");
 		g_assert_cmpint(c->kind, ==, LS_CHANGE_REMOVED);
 	}
-	g_assert_cmpuint(ch->len, ==, 91);
+	g_assert_cmpuint(ch->len, ==, 97);
 	ls_settings_free(cur);
 }
 
@@ -277,6 +277,22 @@ test_import_normalizes_combo(void)
 	g_key_file_set_string(in, "keybinds", "alt+super+1", "tag:1");  /* same bind, other spelling */
 	g_autoptr(GPtrArray) ch = ls_import_diff(cur, in);
 	g_assert_cmpuint(ch->len, ==, 0);
+	ls_settings_free(cur);
+}
+
+static void
+test_import_gestures(void)
+{
+	LsSettings *cur = ls_settings_defaults();
+	g_autoptr(GKeyFile) in = ls_settings_to_keyfile(cur, FALSE);
+	g_key_file_set_string(in, "gestures", "swipe3-left", "viewrel:-1");
+	g_autoptr(GPtrArray) ch = ls_import_diff(cur, in);
+	g_assert_cmpuint(ch->len, ==, 1);
+	LsChange *c = g_ptr_array_index(ch, 0);
+	g_assert_cmpstr(c->section, ==, "gestures");
+	ls_import_apply(cur, ch);
+	g_autofree char *g = ls_generate_region(cur, "gestures");
+	g_assert_nonnull(strstr(g, "{ 3, GestSwipeLeft, viewrel, {.i = -1} }"));
 	ls_settings_free(cur);
 }
 
@@ -326,6 +342,7 @@ register_apply_tests(void)
 	g_test_add_func("/porting/import_diff", test_import_diff);
 	g_test_add_func("/porting/import_partial_no_removals", test_import_partial_no_removals);
 	g_test_add_func("/porting/import_normalizes_combo", test_import_normalizes_combo);
+	g_test_add_func("/porting/import_gestures", test_import_gestures);
 	g_test_add_func("/porting/export_partial", test_export_partial);
 	g_test_add_func("/porting/export_import_roundtrip", test_export_import_roundtrip);
 }

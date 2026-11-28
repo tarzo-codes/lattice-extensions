@@ -25,7 +25,8 @@ test_defaults_roundtrip(void)
 	g_autofree char *path = g_build_filename(dir, "lattice.conf", NULL);
 	g_autoptr(GError) err = NULL;
 
-	g_assert_cmpuint(d->binds->len, ==, 92);
+	g_assert_cmpuint(d->binds->len, ==, 98);
+	g_assert_cmpuint(d->gestures->len, ==, 8);
 	g_assert_true(ls_settings_save(d, path, &err));
 	g_assert_no_error(err);
 	LsSettings *back = ls_settings_load(path, &err);
@@ -256,6 +257,71 @@ test_combo_rejects_unnamed_keysyms(void)
 	g_assert_null(b);
 }
 
+static void
+test_gestures_region(void)
+{
+	LsSettings *d = ls_settings_defaults();
+	g_autofree char *g = ls_generate_region(d, "gestures");
+	g_assert_nonnull(strstr(g, "\t{ 3, GestSwipeLeft, viewrel, {.i = +1} },\n"));
+	g_assert_nonnull(strstr(g, "\t{ 3, GestSwipeDown, view, {.ui = 0} },\n"));
+	g_assert_nonnull(strstr(g, "\t{ 4, GestSwipeRight, tagrel, {.i = -1} },\n"));
+	g_assert_nonnull(strstr(g, "\t{ 3, GestPinchIn, togglemonocle, {0} },\n"));
+	ls_settings_free(d);
+}
+
+static void
+test_validate_bad_gesture(void)
+{
+	LsSettings *s = ls_settings_new();
+	ls_settings_add_gesture(s, "swipe5-left", "zoom");     /* 5 fingers: no */
+	ls_settings_add_gesture(s, "swipe3-sideways", "zoom"); /* no such direction */
+	ls_settings_add_gesture(s, "pinch3-in", "nonsense");   /* bad action */
+	ls_settings_add_gesture(s, "swipe3-up", "view:all");   /* fine */
+	g_autoptr(GPtrArray) msgs = ls_settings_validate(s);
+	g_assert_cmpuint(msgs->len, ==, 3);
+	ls_settings_free(s);
+}
+
+static void
+test_relative_actions(void)
+{
+	LsSettings *s = ls_settings_new();
+	ls_settings_add_bind(s, "Ctrl+Super+Right", "viewrel:+1");
+	ls_settings_add_bind(s, "Super+Alt+Prior", "tagrel:-1");
+	ls_settings_add_bind(s, "Super+Tab", "view:last");
+	g_autofree char *k = ls_generate_region(s, "keys");
+	g_assert_nonnull(strstr(k, "XKB_KEY_Right, viewrel, {.i = +1} },"));
+	g_assert_nonnull(strstr(k, "XKB_KEY_Prior, tagrel, {.i = -1} },"));
+	g_assert_nonnull(strstr(k, "XKB_KEY_Tab, view, {.ui = 0} },"));
+	g_autofree char *a = ls_action_describe("viewrel:+1");
+	g_autofree char *b = ls_action_describe("tagrel:-1");
+	g_autofree char *c = ls_action_describe("view:last");
+	g_assert_cmpstr(a, ==, "Go to next tag");
+	g_assert_cmpstr(b, ==, "Move window to previous tag");
+	g_assert_cmpstr(c, ==, "Go back to previous tags");
+	g_assert_false(ls_action_parse("viewrel:+2", NULL, NULL, NULL));
+	ls_settings_free(s);
+}
+
+static void
+test_touchpad_input_region(void)
+{
+	LsSettings *s = ls_settings_new();
+	s->clickfinger = 1;
+	s->accel_speed = 0.5;
+	s->disable_while_typing = 0;
+	s->tap_and_drag = 0;
+	g_autofree char *in = ls_generate_region(s, "input");
+	g_assert_nonnull(strstr(in, "static const int tap_and_drag = 0;\n"));
+	g_assert_nonnull(strstr(in, "static const int disable_while_typing = 0;\n"));
+	g_assert_nonnull(strstr(in, "click_method = LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER;\n"));
+	g_assert_nonnull(strstr(in, "static const double accel_speed = 0.50;\n"));
+	s->accel_speed = 1.5;
+	g_autoptr(GPtrArray) msgs = ls_settings_validate(s);
+	g_assert_cmpuint(msgs->len, ==, 1);
+	ls_settings_free(s);
+}
+
 void register_apply_tests(void);
 
 int
@@ -278,6 +344,10 @@ main(int argc, char **argv)
 	g_test_add_func("/core/duplicate_same_keysym", test_duplicate_same_keysym);
 	g_test_add_func("/core/validate_app_macro_collision", test_validate_app_macro_collision);
 	g_test_add_func("/core/combo_rejects_unnamed_keysyms", test_combo_rejects_unnamed_keysyms);
+	g_test_add_func("/core/gestures_region", test_gestures_region);
+	g_test_add_func("/core/validate_bad_gesture", test_validate_bad_gesture);
+	g_test_add_func("/core/relative_actions", test_relative_actions);
+	g_test_add_func("/core/touchpad_input_region", test_touchpad_input_region);
 	register_apply_tests();
 	return g_test_run();
 }

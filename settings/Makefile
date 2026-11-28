@@ -8,7 +8,7 @@ CORE_PKGS = glib-2.0 gio-2.0 xkbcommon
 CORE_SRC  = core/settings.c core/keys.c core/generate.c core/apply.c core/porting.c
 TEST_SRC  = tests/test_core.c tests/test_apply.c
 UI_PKGS   = gtk4 libsoup-3.0
-UI_SRC    = ui/main.c ui/page_keybinds.c ui/page_apps.c ui/page_appearance.c ui/page_porting.c
+UI_SRC    = ui/main.c ui/page_keybinds.c ui/page_apps.c ui/page_appearance.c ui/page_porting.c ui/page_gestures.c
 
 all: lattice-settings
 

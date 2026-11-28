@@ -6,7 +6,7 @@
 #include "generate.h"
 #include "keys.h"
 
-const char *const ls_region_names[] = { "appearance", "input", "apps", "keys", "buttons", NULL };
+const char *const ls_region_names[] = { "appearance", "input", "apps", "keys", "buttons", "gestures", NULL };
 
 static GQuark
 ls_gen_error_quark(void)
@@ -85,7 +85,15 @@ ls_action_parse(const char *action, char **func, char **arg, GError **err)
 	if (g_strv_contains(tagfns, f)) {
 		if (a && (!strcmp(a, "all") || parse_int(a, 1, 9, &n)))
 			goto ok;
+		if (a && !strcmp(f, "view") && !strcmp(a, "last"))
+			goto ok;
 		g_set_error(err, ls_gen_error_quark(), 2, "\"%s\" needs a tag 1–9 or \"all\"", f);
+		return FALSE;
+	}
+	if (!strcmp(f, "viewrel") || !strcmp(f, "tagrel")) {
+		if (a && (!strcmp(a, "+1") || !strcmp(a, "-1")))
+			goto ok;
+		g_set_error(err, ls_gen_error_quark(), 8, "\"%s\" needs +1 (next tag) or -1 (previous tag)", f);
 		return FALSE;
 	}
 	if (!strcmp(f, "focusstack") || !strcmp(f, "incnmaster")) {
@@ -121,47 +129,72 @@ ok:
 	return TRUE;
 }
 
-/* "{ MODS, XKB_KEY_x, func, ARG }" body for one bind; NULL if invalid */
-static char *
-bind_line(const LsBind *b)
+/* C function name and argument for an action; FALSE if invalid */
+static gboolean
+action_c(const char *action, char **cfunc, char **argc)
 {
-	guint mods;
-	g_autofree char *key = NULL, *sym = NULL, *mc = NULL, *f = NULL, *a = NULL, *argc = NULL;
-	const char *cfunc;
+	g_autofree char *f = NULL, *a = NULL;
 
-	if (!ls_combo_split(b->combo, &mods, &key, NULL) || !ls_action_parse(b->action, &f, &a, NULL))
-		return NULL;
-	/* lattice checks the unshifted and the shifted keysym, so the key is
-	 * emitted as written whatever the layout */
-	sym = g_strdup(key);
-	mc = ls_mods_c(mods);
-	cfunc = f;
+	if (!ls_action_parse(action, &f, &a, NULL))
+		return FALSE;
+	*cfunc = g_strdup(f);
 	if (!strcmp(f, "spawn")) {
 		g_autofree char *m = ls_app_macro(a);
-		argc = g_strdup_printf("SHCMD(APP_%s)", m);
+		*argc = g_strdup_printf("SHCMD(APP_%s)", m);
 	} else if (!strcmp(f, "exec")) {
 		g_autofree char *e = ls_c_escape(a);
-		cfunc = "spawn";
-		argc = g_strdup_printf("SHCMD(\"%s\")", e);
+		g_free(*cfunc);
+		*cfunc = g_strdup("spawn");
+		*argc = g_strdup_printf("SHCMD(\"%s\")", e);
 	} else if (!strcmp(f, "view") || !strcmp(f, "tag") || !strcmp(f, "toggleview") || !strcmp(f, "toggletag")) {
-		argc = !strcmp(a, "all") ? g_strdup("{.ui = ~0}")
+		*argc = !strcmp(a, "all") ? g_strdup("{.ui = ~0}")
+			: !strcmp(a, "last") ? g_strdup("{.ui = 0}")
 			: g_strdup_printf("{.ui = 1 << %d}", atoi(a) - 1);
-	} else if (!strcmp(f, "focusstack") || !strcmp(f, "incnmaster")) {
-		argc = g_strdup_printf("{.i = %+d}", atoi(a));
+	} else if (!strcmp(f, "focusstack") || !strcmp(f, "incnmaster")
+			|| !strcmp(f, "viewrel") || !strcmp(f, "tagrel")) {
+		*argc = g_strdup_printf("{.i = %+d}", atoi(a));
 	} else if (!strcmp(f, "setmfact")) {
 		char buf[G_ASCII_DTOSTR_BUF_SIZE];
 		double d = g_ascii_strtod(a, NULL);
 		g_ascii_formatd(buf, sizeof buf, "%.2f", d < 0 ? -d : d);
-		argc = g_strdup_printf("{.f = %c%sf}", d < 0 ? '-' : '+', buf);
+		*argc = g_strdup_printf("{.f = %c%sf}", d < 0 ? '-' : '+', buf);
 	} else if (!strcmp(f, "focusmon") || !strcmp(f, "tagmon")) {
 		g_autofree char *up = g_ascii_strup(a, -1);
-		argc = g_strdup_printf("{.i = WLR_DIRECTION_%s}", up);
+		*argc = g_strdup_printf("{.i = WLR_DIRECTION_%s}", up);
 	} else if (!strcmp(f, "chvt")) {
-		argc = g_strdup_printf("{.ui = %d}", atoi(a));
+		*argc = g_strdup_printf("{.ui = %d}", atoi(a));
 	} else {
-		argc = g_strdup("{0}");
+		*argc = g_strdup("{0}");
 	}
-	return g_strdup_printf("\t{ %s, XKB_KEY_%s, %s, %s },\n", mc, sym, cfunc, argc);
+	return TRUE;
+}
+
+/* "{ MODS, XKB_KEY_x, func, ARG }" line for one key bind; NULL if invalid */
+static char *
+bind_line(const LsBind *b)
+{
+	guint mods;
+	g_autofree char *key = NULL, *mc = NULL, *cf = NULL, *ca = NULL;
+
+	if (!ls_combo_split(b->combo, &mods, &key, NULL) || !action_c(b->action, &cf, &ca))
+		return NULL;
+	/* lattice checks the unshifted and the shifted keysym, so the key is
+	 * emitted as written whatever the layout */
+	mc = ls_mods_c(mods);
+	return g_strdup_printf("\t{ %s, XKB_KEY_%s, %s, %s },\n", mc, key, cf, ca);
+}
+
+/* "{ FINGERS, GestType, func, ARG }" line for one gesture; NULL if invalid */
+static char *
+gesture_line(const LsBind *b)
+{
+	guint fingers;
+	const char *ctype;
+	g_autofree char *cf = NULL, *ca = NULL;
+
+	if (!ls_gesture_parse(b->combo, &fingers, &ctype) || !action_c(b->action, &cf, &ca))
+		return NULL;
+	return g_strdup_printf("\t{ %u, %s, %s, %s },\n", fingers, ctype, cf, ca);
 }
 
 static unsigned int
@@ -190,7 +223,16 @@ ls_generate_region(const LsSettings *s, const char *name)
 		g_string_append_printf(o, "static const int repeat_rate = %d;\n", s->repeat_rate);
 		g_string_append_printf(o, "static const int repeat_delay = %d;\n", s->repeat_delay);
 		g_string_append_printf(o, "static const int tap_to_click = %d;\n", s->tap_to_click ? 1 : 0);
+		g_string_append_printf(o, "static const int tap_and_drag = %d;\n", s->tap_and_drag ? 1 : 0);
 		g_string_append_printf(o, "static const int natural_scrolling = %d;\n", s->natural_scrolling ? 1 : 0);
+		g_string_append_printf(o, "static const int disable_while_typing = %d;\n", s->disable_while_typing ? 1 : 0);
+		g_string_append_printf(o, "static const enum libinput_config_click_method click_method = %s;\n",
+			s->clickfinger ? "LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER" : "LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS");
+		{
+			char buf[G_ASCII_DTOSTR_BUF_SIZE];
+			g_string_append_printf(o, "static const double accel_speed = %s;\n",
+				g_ascii_formatd(buf, sizeof buf, "%.2f", s->accel_speed));
+		}
 	} else if (!strcmp(name, "apps")) {
 		for (guint i = 0; i < s->apps->len; i++) {
 			LsApp *a = g_ptr_array_index(s->apps, i);
@@ -201,6 +243,12 @@ ls_generate_region(const LsSettings *s, const char *name)
 	} else if (!strcmp(name, "keys")) {
 		for (guint i = 0; i < s->binds->len; i++) {
 			g_autofree char *l = bind_line(g_ptr_array_index(s->binds, i));
+			if (l)
+				g_string_append(o, l);
+		}
+	} else if (!strcmp(name, "gestures")) {
+		for (guint i = 0; i < s->gestures->len; i++) {
+			g_autofree char *l = gesture_line(g_ptr_array_index(s->gestures, i));
 			if (l)
 				g_string_append(o, l);
 		}
@@ -233,7 +281,10 @@ ls_action_describe(const char *action)
 		return g_strdup_printf("Open %s", a);
 	}
 	if (!strcmp(f, "exec")) return g_strdup_printf("Run: %s", a);
-	if (!strcmp(f, "view")) return !strcmp(a, "all") ? g_strdup("Show all tags") : g_strdup_printf("Go to tag %s", a);
+	if (!strcmp(f, "view")) return !strcmp(a, "all") ? g_strdup("Show all tags")
+		: !strcmp(a, "last") ? g_strdup("Go back to previous tags") : g_strdup_printf("Go to tag %s", a);
+	if (!strcmp(f, "viewrel")) return g_strdup(a[0] == '-' ? "Go to previous tag" : "Go to next tag");
+	if (!strcmp(f, "tagrel")) return g_strdup(a[0] == '-' ? "Move window to previous tag" : "Move window to next tag");
 	if (!strcmp(f, "tag")) return !strcmp(a, "all") ? g_strdup("Put window on all tags") : g_strdup_printf("Send window to tag %s", a);
 	if (!strcmp(f, "toggleview")) return g_strdup_printf("Also show tag %s", a);
 	if (!strcmp(f, "toggletag")) return g_strdup_printf("Also put window on tag %s", a);
