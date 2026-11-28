@@ -1,0 +1,40 @@
+#!/bin/sh
+# lattice-status: writes volume, battery and clock to every dwlb bar.
+# Started by lattice-session; exits once dwlb has been gone for 3 checks.
+
+interval=5
+missing=0
+
+volume() {
+	out=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null) || return
+	case $out in
+	*MUTED*) printf '󰖁 muted' ;;
+	*) printf '󰕾 %s%%' "$(echo "$out" | awk '{printf "%d", $2 * 100 + 0.5}')" ;;
+	esac
+}
+
+battery() {
+	for bat in /sys/class/power_supply/BAT*; do
+		[ -r "$bat/capacity" ] || continue
+		cap=$(cat "$bat/capacity")
+		status=$(cat "$bat/status" 2>/dev/null)
+		if [ "$status" = Charging ]; then icon='󰂄'; else icon='󰁹'; fi
+		printf '%s %s%%' "$icon" "$cap"
+		return
+	done
+}
+
+while :; do
+	if pgrep -x dwlb >/dev/null 2>&1; then
+		missing=0
+		text=""
+		v=$(volume); [ -n "$v" ] && text="$v"
+		b=$(battery); [ -n "$b" ] && text="${text:+$text │ }$b"
+		text="${text:+$text │ }$(date '+%a %d %b  %I:%M %p')"
+		dwlb -status all "$text " >/dev/null 2>&1
+	else
+		missing=$((missing + 1))
+		[ "$missing" -ge 3 ] && exit 0
+	fi
+	sleep "$interval"
+done

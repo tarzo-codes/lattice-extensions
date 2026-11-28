@@ -1,0 +1,13 @@
+#!/bin/sh
+# lattice-session: starts lattice with the dwlb bar and lattice-status.
+# Used by the login screen (lattice.desktop). Without dwlb it starts plain lattice.
+
+export XDG_CURRENT_DESKTOP=lattice
+export XDG_SESSION_TYPE=wayland
+PATH="$HOME/.local/bin:$PATH"
+export PATH
+
+if command -v dwlb >/dev/null 2>&1; then
+	exec lattice -s 'lattice-status & exec dwlb -font "JetBrainsMono Nerd Font:size=11"'
+fi
+exec lattice
