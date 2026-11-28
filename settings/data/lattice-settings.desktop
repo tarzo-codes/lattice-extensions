@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Lattice Settings
+Comment=Keybinds, apps and appearance for the lattice compositor
+Exec=lattice-settings
+Icon=preferences-desktop-keyboard-shortcuts
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;

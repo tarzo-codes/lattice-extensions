@@ -3,7 +3,10 @@ PREFIX ?= $(HOME)/.local
 BINDIR  = $(PREFIX)/bin
 DATADIR = $(PREFIX)/share
 
-all: bar
+all: bar settings
+
+settings:
+	$(MAKE) -C settings
 
 bar:
 	$(MAKE) -C bar
@@ -13,6 +16,7 @@ test:
 
 install: all
 	$(MAKE) -C bar install PREFIX=$(PREFIX)
+	$(MAKE) -C settings install PREFIX=$(PREFIX)
 	install -Dm755 bar/lattice-status $(BINDIR)/lattice-status
 	install -Dm755 session/lattice-session $(BINDIR)/lattice-session
 	mkdir -p $(DATADIR)/lattice-extensions
@@ -21,5 +25,6 @@ install: all
 
 clean:
 	$(MAKE) -C bar clean
+	$(MAKE) -C settings clean
 
-.PHONY: all bar test install clean
+.PHONY: all bar settings test install clean
