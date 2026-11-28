@@ -9,6 +9,7 @@ bar:
 	$(MAKE) -C bar
 
 test:
+	$(MAKE) -C settings test
 
 install: all
 	$(MAKE) -C bar install PREFIX=$(PREFIX)
